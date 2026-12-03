@@ -1,9 +1,16 @@
 """Validated data returned by the CLI and MCP server."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StrictBool,
+    model_serializer,
+)
 
 Protocol = Literal[1, 2]
 
@@ -25,7 +32,18 @@ class LibcspBuild(LabModel):
     lab_patch: Literal["applied", "skipped"] = Field(alias="labPatch")
 
 
-class LabState(LabModel):
+class OmitUnknownLibcsp(LabModel):
+    """Leave out libcsp when unknown, so output for prebuilt images is unchanged."""
+
+    @model_serializer(mode="wrap")
+    def _omit_unknown_libcsp(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if isinstance(data, dict) and data.get("libcsp", ...) is None:
+            del data["libcsp"]
+        return data
+
+
+class LabState(OmitUnknownLibcsp):
     protocol: Protocol
     libcsp_version: str = Field(alias="libcspVersion")
     libcsp: LibcspBuild | None = None
@@ -54,7 +72,7 @@ class TopologyResult(LabModel):
     transport: Literal["ZMQ"]
 
 
-class DiagnoseResult(LabModel):
+class DiagnoseResult(OmitUnknownLibcsp):
     protocol: Protocol
     libcsp_version: str = Field(alias="libcspVersion")
     healthy: bool
