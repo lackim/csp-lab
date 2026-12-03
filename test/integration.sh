@@ -36,6 +36,45 @@ for protocol in 1 2; do
   uv run --locked csp-lab down
 done
 
+# A caller's libcsp checkout must be what gets compiled, and the lab must say so.
+libcsp_dir="$integration_dir/libcsp"
+git clone --quiet vendor/libcsp "$libcsp_dir"
+libcsp_rev=$(git -C "$libcsp_dir" rev-parse HEAD)
+printf '\n#error csp-lab-local-libcsp-marker\n' >> "$libcsp_dir/src/csp_init.c"
+if uv run --locked csp-lab up --protocol 2 --libcsp-path "$libcsp_dir" \
+  > "$integration_dir/marker.log" 2>&1; then
+  echo "up succeeded although the local libcsp checkout cannot compile" >&2
+  exit 1
+fi
+grep -q csp-lab-local-libcsp-marker "$integration_dir/marker.log"
+git -C "$libcsp_dir" checkout --quiet -- src/csp_init.c
+for protocol in 1 2; do
+  uv run --locked csp-lab up --protocol "$protocol" --libcsp-path "$libcsp_dir" --json \
+    > "$integration_dir/up.json"
+  uv run --locked csp-lab doctor --json > "$integration_dir/doctor.json"
+  LIBCSP_DIR="$libcsp_dir" LIBCSP_REV="$libcsp_rev" INTEGRATION_DIR="$integration_dir" \
+    uv run --locked python - <<'PY'
+import json
+import os
+from pathlib import Path
+
+directory = Path(os.environ["INTEGRATION_DIR"])
+expected = {
+    "source": "local",
+    "path": str(Path(os.environ["LIBCSP_DIR"]).resolve()),
+    "version": "2.1",
+    "revision": os.environ["LIBCSP_REV"],
+    "labPatch": "applied",
+}
+up = json.loads((directory / "up.json").read_text())
+doctor = json.loads((directory / "doctor.json").read_text())
+assert up["libcsp"] == expected, up
+assert doctor["healthy"] and doctor["libcsp"] == expected, doctor
+PY
+  uv run --locked python tests/mcp_smoke.py
+  uv run --locked csp-lab down
+done
+
 uv run --locked csp-lab up --protocol 2 --build
 uv run --locked python - <<'PY'
 import subprocess
