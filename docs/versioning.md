@@ -4,9 +4,9 @@ Three version numbers matter here and they have different meanings:
 
 | Layer | Current support | How it is selected |
 | --- | --- | --- |
-| libcsp library and API | v2.1, pinned as a Git submodule commit | Build time |
+| libcsp library and API | v2.1, pinned as a Git submodule commit; or a local checkout | Build time (`--libcsp-path`) |
 | CSP wire protocol | v1 or v2 | `csp-lab up --protocol 1` or `--protocol 2` |
-| csp-lab CLI, Python, pytest, and MCP API | 0.3.x prototype | Project release |
+| csp-lab CLI, Python, pytest, and MCP API | 0.4.x prototype | Project release |
 
 The current image always builds against libcsp v2.1. Selecting `--protocol 1` changes the wire format used by that library; it does **not** build libcsp 1.x. The two simulated nodes and the probe always use the same protocol setting. A running lab must be stopped before switching protocols.
 
@@ -15,6 +15,11 @@ diagnostics. Use the native image matching the Python package version; 0.2 image
 do not implement the request mode. See the [0.3.0 changes](https://github.com/lackim/csp-lab/blob/main/docs/releases/0.3.0.md). Version 0.3.1 changes the probe
 to ping several nodes at once, so 0.3.0 images do not work with it; see the
 [0.3.1 changes](https://github.com/lackim/csp-lab/blob/main/docs/releases/0.3.1.md).
+Version 0.4.0 can build the native image from a local libcsp checkout with
+`up --libcsp-path`, and reports the libcsp source in `up`, `status`, and
+`doctor`; see the [0.4.0 changes](https://github.com/lackim/csp-lab/blob/main/docs/releases/0.4.0.md).
+A local checkout must stay API-compatible with libcsp 2.1 for the lab's native
+program to build. A libcsp `develop` (2.2) checkout was checked by hand to build and pass `doctor` on both protocols.
 
 ## Updating libcsp 2.x
 
@@ -30,5 +35,6 @@ libcsp 1.x has materially different build and API surfaces. If support becomes u
 | --- | --- | --- |
 | libcsp v2.1 | CSP v1 | Tested locally; covered by the CI workflow |
 | libcsp v2.1 | CSP v2 | Tested locally; covered by the CI workflow |
+| Local libcsp 2.x checkout | CSP v1 and v2 | `--libcsp-path`; CI covers a clone of the pinned tree |
 | libcsp 1.x | CSP v1 | Unsupported |
 | Any library | Mixed CSP v1/v2 in one lab | Unsupported |
