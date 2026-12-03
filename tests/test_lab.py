@@ -117,7 +117,7 @@ def test_local_build_uses_source_checkout(lab_root: Path, monkeypatch: pytest.Mo
     assert result.exit_code == 1
     calls = log.read_text(encoding="utf-8")
     assert f"csp-lab-native:local|{lab_root}|compose -p csp-lab" in calls
-    assert "compose.build.yaml up -d --build hub node2 node3" in calls
+    assert "compose.build.yaml --progress plain up -d --build hub node2 node3" in calls
     assert "down --remove-orphans" in calls
 
 

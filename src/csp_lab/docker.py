@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from csp_lab.models import (
     DiagnoseResult,
     LabState,
+    LibcspBuild,
     PingResult,
     Protocol,
     StatusResult,
@@ -37,6 +38,7 @@ STATE_FILE = STATE_DIR / "state.json"
 PROJECT = os.environ.get("CSP_LAB_PROJECT", "csp-lab")
 IMAGE = "ghcr.io/lackim/csp-lab"
 OWNED_PROJECT = re.compile(r"csp-lab-py-[0-9a-f]{16}\Z")
+ERROR_DETAIL_LIMIT = 6000
 
 
 class _InvalidState(ValueError):
@@ -173,6 +175,7 @@ def run(
     timeout: float = 120,
     *,
     input_text: str | None = None,
+    output_in_error: bool = False,
 ) -> str:
     try:
         result = subprocess.run(
@@ -187,7 +190,13 @@ def run(
     except FileNotFoundError as exc:
         raise RuntimeError(f"{command} ENOENT: {exc}") from exc
     if result.returncode != 0:
-        detail = (result.stderr or (result.stdout if input_text is None else "")).strip()
+        if output_in_error:
+            detail = f"{result.stdout}\n{result.stderr}".strip()
+        else:
+            detail = (result.stderr or (result.stdout if input_text is None else "")).strip()
+        if len(detail) > ERROR_DETAIL_LIMIT:
+            # Build logs end with the failing compiler output; keep that end.
+            detail = "..." + detail[-ERROR_DETAIL_LIMIT:]
         raise RuntimeError(f"{command} exited {result.returncode}: {detail}")
     return result.stdout
 
@@ -219,7 +228,15 @@ def compose(
             )
             file_args.extend(["-f", str(build_file)])
             env["CSP_LAB_BUILD_CONTEXT"] = str(ROOT)
-        return run("docker", ["compose", "-p", project, *file_args, *args], env, timeout)
+            # Plain progress keeps compiler errors in the output a failed build reports.
+            file_args.extend(["--progress", "plain"])
+        return run(
+            "docker",
+            ["compose", "-p", project, *file_args, *args],
+            env,
+            timeout,
+            output_in_error=build_overlay,
+        )
 
 
 def _docker_before(deadline: float, args: list[str]) -> str:
@@ -423,7 +440,13 @@ def stop_project(protocol: Protocol, image: str | None, project: str) -> None:
         raise RuntimeError(" ".join(errors))
 
 
-def start_project(protocol: Protocol, image: str, project: str, build: bool = False) -> None:
+def start_project(
+    protocol: Protocol,
+    image: str,
+    project: str,
+    build: bool = False,
+    extra_file: Path | None = None,
+) -> None:
     if build and (not (ROOT / "Dockerfile").is_file() or not (ROOT / "vendor" / "libcsp").is_dir()):
         raise RuntimeError("Local build requires a source checkout with the libcsp submodule.")
     # A release tag names one image, so a local copy needs no registry access.
@@ -435,6 +458,7 @@ def start_project(protocol: Protocol, image: str, project: str, build: bool = Fa
         600,
         build_overlay=build,
         project=project,
+        extra_file=extra_file,
     )
     wait_for_nodes((2, 3), protocol, image, project, ProbeOwner(project))
 
@@ -550,18 +574,82 @@ def change_node_state(
     )
 
 
-def up(protocol: Protocol, build: bool = False) -> LabState:
+LIBCSP_BUILD_FILE = "/usr/share/csp-lab/libcsp-build.json"
+
+
+def parse_libcsp_path(value: str) -> Path:
+    path = Path(value).expanduser().resolve()
+    if not (path / "include" / "csp" / "csp.h").is_file() or not (
+        path / "CMakeLists.txt"
+    ).is_file():
+        raise ValueError(f"{path} is not a libcsp source tree (expected include/csp/csp.h).")
+    return path
+
+
+def libcsp_revision(path: Path) -> str | None:
+    """Return the checkout's commit, marked dirty when the tree has changes."""
+    try:
+        commit = run("git", ["-C", str(path), "rev-parse", "HEAD"], timeout=30).strip()
+        changes = run("git", ["-C", str(path), "status", "--porcelain"], timeout=30).strip()
+    except RuntimeError:
+        return None
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        return None
+    return commit + ("-dirty" if changes else "")
+
+
+def write_libcsp_overlay(path: Path, source: Path, revision: str | None) -> None:
+    build = {
+        "args": {
+            "CSP_LAB_LIBCSP": "libcsp-local",
+            "CSP_LAB_LIBCSP_SOURCE": "local",
+            "CSP_LAB_LIBCSP_PATCH": "AUTO",
+            "CSP_LAB_LIBCSP_REV": revision or "",
+        },
+        "additional_contexts": {"libcsp-local": str(source)},
+    }
+    path.write_text(json.dumps({"services": {"hub": {"build": build}}}), encoding="utf-8")
+
+
+def image_libcsp(image: str) -> LibcspBuild | None:
+    """Read the provenance the build wrote into the image; older images have none."""
+    try:
+        content = run(
+            "docker",
+            ["run", "--rm", "--network", "none", "--entrypoint", "cat", image, LIBCSP_BUILD_FILE],
+            timeout=60,
+        )
+        return LibcspBuild.model_validate_json(content)
+    except (RuntimeError, ValidationError, subprocess.TimeoutExpired):
+        return None
+
+
+def up(protocol: Protocol, build: bool = False, libcsp_path: Path | None = None) -> LabState:
     with _state_lock():
         if get_state() is not None:
             raise RuntimeError(
                 "Lab is already started. Run 'csp-lab down' before changing protocol."
             )
+        build = build or libcsp_path is not None
         image = selected_image(build)
         try:
-            start_project(protocol, image, PROJECT, build)
+            with tempfile.TemporaryDirectory(prefix="csp-lab-libcsp-") as directory:
+                overlay: Path | None = None
+                if libcsp_path is not None:
+                    overlay = Path(directory) / "libcsp.json"
+                    write_libcsp_overlay(overlay, libcsp_path, libcsp_revision(libcsp_path))
+                    start_project(protocol, image, PROJECT, build, extra_file=overlay)
+                else:
+                    start_project(protocol, image, PROJECT, build)
+            libcsp = image_libcsp(image) if build else None
+            if libcsp_path is not None:
+                if libcsp is None or libcsp.source != "local":
+                    raise RuntimeError("Built image does not record the local libcsp source.")
+                libcsp = libcsp.model_copy(update={"path": str(libcsp_path)})
             state = LabState(
                 protocol=protocol,
-                libcspVersion="2.1",
+                libcspVersion=libcsp.version if libcsp else "2.1",
+                libcsp=libcsp,
                 build=build,
                 image=image,
                 project=PROJECT,
@@ -749,7 +837,9 @@ def topology_for_protocol(protocol: Protocol, addresses: tuple[int, ...] = ()) -
 
 def topology() -> TopologyResult:
     state = require_state()
-    return topology_for_protocol(state.protocol)
+    return topology_for_protocol(state.protocol).model_copy(
+        update={"libcsp_version": state.libcsp_version}
+    )
 
 
 def diagnose_project(
@@ -780,7 +870,9 @@ def diagnose_project(
 
 def diagnose() -> DiagnoseResult:
     state = require_state()
-    return diagnose_project(state.protocol, state_image(state), state_project(state))
+    return diagnose_project(state.protocol, state_image(state), state_project(state)).model_copy(
+        update={"libcsp_version": state.libcsp_version, "libcsp": state.libcsp}
+    )
 
 
 def status() -> StatusResult:

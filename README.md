@@ -134,6 +134,17 @@ uv run --locked csp-lab down
 
 `--build` compiles the native image from this checkout, so it needs the libcsp submodule. Without `--build`, the CLI uses the image matching its own version from GHCR.
 
+### Testing your own libcsp
+
+To run the hub, demo nodes, and probe on a libcsp branch of your own, such as a fix you are preparing, point `up` at that checkout:
+
+```sh
+uv run --locked csp-lab up --protocol 2 --libcsp-path ../libcsp
+uv run --locked csp-lab doctor --json
+```
+
+`--libcsp-path` implies `--build` and still needs this repository's checkout for the Dockerfile. A compile error in your tree fails `up` and shows the compiler output. `up`, `status`, and `doctor` report a `libcsp` object with `source` (`local`), `path`, `version` from libcsp's `CMakeLists.txt`, `revision` (the checkout's commit, with `-dirty` when it has uncommitted changes), and `labPatch`. The lab's [ZMQ frame guard](https://github.com/lackim/csp-lab/blob/main/patches/libcsp/README.md) is applied when it applies cleanly. Otherwise `labPatch` is `skipped` and your libcsp runs unmodified. Your branch must stay API-compatible with libcsp 2.1 for the lab's native node program to build. Custom node images build their own libcsp and are not affected by this option.
+
 ## What is tested
 
 `uv run --locked pytest` checks protocol validation, unavailable Docker, cleanup after a failed start, and unresponsive nodes without requiring Docker. Run `uv run --locked ruff check src/csp_lab tests examples/custom-node/tests` and `uv run --locked mypy src/csp_lab` for lint and types. The Docker integration flow exercises real libcsp, ZMQ, CLI/MCP, custom images, raw requests, failure artifacts, and pytest for both protocols. It requires the intentionally broken image to fail the same application assertion after readiness ping succeeds:
