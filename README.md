@@ -136,7 +136,7 @@ uv run --locked csp-lab down
 
 ### Testing your own libcsp
 
-To run the hub, demo nodes, and probe on a libcsp branch of your own, such as a fix you are preparing, point `up` at that checkout:
+Since 0.4.0, to run the hub, demo nodes, and probe on a libcsp branch of your own, such as a fix you are preparing, point `up` at that checkout:
 
 ```sh
 uv run --locked csp-lab up --protocol 2 --libcsp-path ../libcsp
