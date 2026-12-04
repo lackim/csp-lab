@@ -11,7 +11,7 @@
 #include <csp/csp_cmp.h>
 #include <csp/interfaces/csp_if_zmqhub.h>
 
-#define NODE 2
+static uint16_t NODE = 2;
 #define TIMEOUT_MS 500
 
 static void *route_loop(void *unused) {
@@ -33,10 +33,11 @@ static void expect_refused(const char *name, int (*call)(uint16_t, uint32_t, str
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2 || (strcmp(argv[1], "1") != 0 && strcmp(argv[1], "2") != 0)) {
-        fprintf(stderr, "usage: csp-lab-service-guard VERSION\n");
+    if ((argc != 2 && argc != 3) || (strcmp(argv[1], "1") != 0 && strcmp(argv[1], "2") != 0)) {
+        fprintf(stderr, "usage: csp-lab-service-guard VERSION [NODE]\n");
         return 2;
     }
+    if (argc == 3) NODE = (uint16_t)atoi(argv[2]);
     csp_conf.version = (uint8_t)atoi(argv[1]);
     csp_init();
     pthread_t router;
@@ -101,6 +102,6 @@ int main(int argc, char **argv) {
         fprintf(stderr, "node stopped answering ping\n");
         failures++;
     }
-    if (failures == 0) printf("service guard passed for CSP v%s\n", argv[1]);
+    if (failures == 0) printf("service guard passed for CSP v%s node %u\n", argv[1], NODE);
     return failures == 0 ? 0 : 1;
 }

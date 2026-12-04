@@ -206,6 +206,16 @@ def run(
     return result.stdout
 
 
+
+def _source_checkout() -> bool:
+    """The Dockerfile and both libcsp submodules (2.x and the 1.x legacy node) are present."""
+    vendor = ROOT / "vendor"
+    return (ROOT / "Dockerfile").is_file() and all(
+        (vendor / name / marker).is_file()
+        for name, marker in (("libcsp", "CMakeLists.txt"), ("libcsp-1", "wscript"))
+    )
+
+
 def compose(
     args: list[str],
     protocol: Protocol,
@@ -224,9 +234,10 @@ def compose(
         if extra_file is not None:
             file_args.extend(["-f", str(extra_file)])
         if build_overlay:
-            if not (ROOT / "Dockerfile").is_file() or not (ROOT / "vendor" / "libcsp").is_dir():
+            if not _source_checkout():
                 raise RuntimeError(
-                    "Local build requires a source checkout with the libcsp submodule."
+                    "Local build requires a source checkout with the libcsp submodules. "
+                    "Run 'git submodule update --init'."
                 )
             build_file = stack.enter_context(
                 as_file(files("csp_lab") / "data" / "compose.build.yaml")
@@ -452,8 +463,11 @@ def start_project(
     build: bool = False,
     extra_file: Path | None = None,
 ) -> None:
-    if build and (not (ROOT / "Dockerfile").is_file() or not (ROOT / "vendor" / "libcsp").is_dir()):
-        raise RuntimeError("Local build requires a source checkout with the libcsp submodule.")
+    if build and not _source_checkout():
+        raise RuntimeError(
+            "Local build requires a source checkout with the libcsp submodules. "
+            "Run 'git submodule update --init'."
+        )
     # A release tag names one image, so a local copy needs no registry access.
     pull = ["--build"] if build else ["--pull", "missing"]
     compose(
@@ -603,17 +617,45 @@ def libcsp_revision(path: Path) -> str | None:
     return commit + ("-dirty" if changes else "")
 
 
-def write_libcsp_overlay(path: Path, source: Path, revision: str | None) -> None:
-    build = {
-        "args": {
-            "CSP_LAB_LIBCSP": "libcsp-local",
-            "CSP_LAB_LIBCSP_SOURCE": "local",
-            "CSP_LAB_LIBCSP_PATCH": "AUTO",
-            "CSP_LAB_LIBCSP_REV": revision or "",
-        },
-        "additional_contexts": {"libcsp-local": str(source)},
-    }
-    path.write_text(json.dumps({"services": {"hub": {"build": build}}}), encoding="utf-8")
+LEGACY_BINARY = "/usr/local/bin/csp-lab-legacy"
+LEGACY_LIBCSP_VERSION = "1.x"
+
+
+def parse_legacy_nodes(values: list[int], protocol: Protocol) -> tuple[int, ...]:
+    """Demo nodes to run on libcsp 1.x instead of the image's libcsp 2.x."""
+    if any(type(value) is not int or value not in (2, 3) for value in values):
+        raise ValueError("--legacy-node must be a demo node address: 2 or 3.")
+    if len(set(values)) != len(values):
+        raise ValueError("Each --legacy-node address may appear once.")
+    if values and protocol != 1:
+        raise ValueError("libcsp 1.x speaks CSP v1 only; use --protocol 1 with --legacy-node.")
+    return tuple(sorted(values))
+
+
+def write_libcsp_overlay(
+    path: Path,
+    source: Path | None,
+    revision: str | None,
+    legacy_nodes: tuple[int, ...] = (),
+) -> None:
+    services: dict[str, object] = {}
+    if source is not None:
+        build = {
+            "args": {
+                "CSP_LAB_LIBCSP": "libcsp-local",
+                "CSP_LAB_LIBCSP_SOURCE": "local",
+                "CSP_LAB_LIBCSP_PATCH": "AUTO",
+                "CSP_LAB_LIBCSP_REV": revision or "",
+            },
+            "additional_contexts": {"libcsp-local": str(source)},
+        }
+        services["hub"] = {"build": build}
+    for node in legacy_nodes:
+        services[f"node{node}"] = {
+            "entrypoint": [LEGACY_BINARY],
+            "command": ["server", str(node), "hub"],
+        }
+    path.write_text(json.dumps({"services": services}), encoding="utf-8")
 
 
 def image_libcsp(image: str) -> LibcspBuild | None:
@@ -629,20 +671,27 @@ def image_libcsp(image: str) -> LibcspBuild | None:
         return None
 
 
-def up(protocol: Protocol, build: bool = False, libcsp_path: Path | None = None) -> LabState:
+def up(
+    protocol: Protocol,
+    build: bool = False,
+    libcsp_path: Path | None = None,
+    legacy_nodes: tuple[int, ...] = (),
+) -> LabState:
     with _state_lock():
         if get_state() is not None:
             raise RuntimeError(
                 "Lab is already started. Run 'csp-lab down' before changing protocol."
             )
+        legacy_nodes = parse_legacy_nodes(list(legacy_nodes), protocol)
         build = build or libcsp_path is not None
         image = selected_image(build)
         try:
             with tempfile.TemporaryDirectory(prefix="csp-lab-libcsp-") as directory:
                 overlay: Path | None = None
-                if libcsp_path is not None:
+                if libcsp_path is not None or legacy_nodes:
                     overlay = Path(directory) / "libcsp.json"
-                    write_libcsp_overlay(overlay, libcsp_path, libcsp_revision(libcsp_path))
+                    revision = libcsp_revision(libcsp_path) if libcsp_path is not None else None
+                    write_libcsp_overlay(overlay, libcsp_path, revision, legacy_nodes)
                     start_project(protocol, image, PROJECT, build, extra_file=overlay)
                 else:
                     start_project(protocol, image, PROJECT, build)
@@ -655,6 +704,7 @@ def up(protocol: Protocol, build: bool = False, libcsp_path: Path | None = None)
                 protocol=protocol,
                 libcspVersion=libcsp.version if libcsp else "2.1",
                 libcsp=libcsp,
+                legacyNodes=list(legacy_nodes),
                 build=build,
                 image=image,
                 project=PROJECT,
@@ -988,7 +1038,7 @@ def topology_for_protocol(protocol: Protocol, addresses: tuple[int, ...] = ()) -
 def topology() -> TopologyResult:
     state = require_state()
     return topology_for_protocol(state.protocol).model_copy(
-        update={"libcsp_version": state.libcsp_version}
+        update={"libcsp_version": state.libcsp_version, "legacy_nodes": state.legacy_nodes}
     )
 
 
@@ -1021,7 +1071,11 @@ def diagnose_project(
 def diagnose() -> DiagnoseResult:
     state = require_state()
     return diagnose_project(state.protocol, state_image(state), state_project(state)).model_copy(
-        update={"libcsp_version": state.libcsp_version, "libcsp": state.libcsp}
+        update={
+            "libcsp_version": state.libcsp_version,
+            "libcsp": state.libcsp,
+            "legacy_nodes": state.legacy_nodes,
+        }
     )
 
 

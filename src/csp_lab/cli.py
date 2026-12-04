@@ -81,6 +81,11 @@ def up(
         "--libcsp-path",
         help="Build the nodes and hub from this libcsp checkout (implies --build)",
     ),
+    legacy_node: list[int] = typer.Option(
+        [],
+        "--legacy-node",
+        help="Run this demo node (2 or 3) on libcsp 1.x; needs --protocol 1. Repeatable.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Print JSON output"),
     show_version: bool = typer.Option(
         False, "-V", "--version", callback=_show_version, is_eager=True, hidden=True
@@ -93,6 +98,7 @@ def up(
             docker.parse_protocol(protocol),
             build,
             docker.parse_libcsp_path(libcsp_path) if libcsp_path is not None else None,
+            tuple(legacy_node),
         ),
         json_output,
     )

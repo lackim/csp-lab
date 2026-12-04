@@ -33,13 +33,16 @@ class LibcspBuild(LabModel):
 
 
 class OmitUnknownLibcsp(LabModel):
-    """Leave out libcsp when unknown, so output for prebuilt images is unchanged."""
+    """Leave out unknown libcsp and empty legacyNodes, so plain-lab output is unchanged."""
 
     @model_serializer(mode="wrap")
     def _omit_unknown_libcsp(self, handler: SerializerFunctionWrapHandler) -> Any:
         data = handler(self)
-        if isinstance(data, dict) and data.get("libcsp", ...) is None:
-            del data["libcsp"]
+        if isinstance(data, dict):
+            if data.get("libcsp", ...) is None:
+                del data["libcsp"]
+            if data.get("legacyNodes", ...) == []:
+                del data["legacyNodes"]
         return data
 
 
@@ -47,6 +50,7 @@ class LabState(OmitUnknownLibcsp):
     protocol: Protocol
     libcsp_version: str = Field(alias="libcspVersion")
     libcsp: LibcspBuild | None = None
+    legacy_nodes: list[int] = Field(default_factory=list, alias="legacyNodes")
     build: bool = Field(default=False, exclude=True)
     image: str | None = Field(default=None, exclude=True)
     project: str | None = Field(default=None, exclude=True)
@@ -64,12 +68,13 @@ class StatusResult(LabModel):
     state: LabState | None
 
 
-class TopologyResult(LabModel):
+class TopologyResult(OmitUnknownLibcsp):
     protocol: Protocol
     libcsp_version: str = Field(alias="libcspVersion")
     nodes: list[int]
     probe_address: int = Field(alias="probeAddress")
     transport: Literal["ZMQ"]
+    legacy_nodes: list[int] = Field(default_factory=list, alias="legacyNodes")
 
 
 class DiagnoseResult(OmitUnknownLibcsp):
@@ -79,6 +84,7 @@ class DiagnoseResult(OmitUnknownLibcsp):
     nodes: list[PingResult]
     image_ids: dict[int, str] = Field(default_factory=dict, alias="imageIds")
     libcsp: LibcspBuild | None = None
+    legacy_nodes: list[int] = Field(default_factory=list, alias="legacyNodes")
 
 
 class InterfaceStats(LabModel):

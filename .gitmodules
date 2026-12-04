@@ -1,3 +1,7 @@
 [submodule "vendor/libcsp"]
 	path = vendor/libcsp
 	url = https://github.com/libcsp/libcsp.git
+[submodule "vendor/libcsp-1"]
+	path = vendor/libcsp-1
+	url = https://github.com/libcsp/libcsp.git
+	branch = libcsp-1

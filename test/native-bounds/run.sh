@@ -4,10 +4,11 @@ set -euo pipefail
 logs=$(mktemp -d)
 hub_pid=
 node_pid=
+legacy_pid=
 cleanup() {
   result=$?
   trap - EXIT
-  for pid in "$node_pid" "$hub_pid"; do
+  for pid in "$legacy_pid" "$node_pid" "$hub_pid"; do
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
   if [ "$result" != 0 ]; then cat "$logs"/* >&2; fi
@@ -41,6 +42,20 @@ for protocol in 1 2; do
   grep -q '"sent":300,"received":300,"mismatched":0,"lost":0' "$logs/soak-$protocol"
   # Buffers free before and after the soak must match: nothing leaked.
   [ "$(grep -o '"buffersFree":[0-9]*' "$logs/soak-$protocol" | sort -u | wc -l)" = 1 ]
+  if [ "$protocol" = 1 ]; then
+    # A libcsp 1.x node on the same hub: same refusals, same soak result.
+    csp-lab-legacy server 3 127.0.0.1 > "$logs/legacy" 2>&1 &
+    legacy_pid=$!
+    for attempt in 1 2 3 4 5; do
+      ./csp-lab-native probe 1 4 3 | grep -q '"reachable":true' && break
+    done
+    ./csp-lab-service-guard 1 3
+    ./csp-lab-native soak 1 4 3 300 200 | tee "$logs/soak-legacy"
+    grep -q '"sent":300,"received":300,"mismatched":0,"lost":0' "$logs/soak-legacy"
+    [ "$(grep -o '"buffersFree":[0-9]*' "$logs/soak-legacy" | sort -u | wc -l)" = 1 ]
+    kill "$legacy_pid"; wait "$legacy_pid" 2>/dev/null || true
+    legacy_pid=
+  fi
   # The stock probe expects DNS name "hub"; the test container maps it to localhost.
   ./csp-lab-native probe "$protocol" 4 2 | tee "$logs/probe-$protocol" | grep '"reachable":true'
   kill "$node_pid" "$hub_pid"
