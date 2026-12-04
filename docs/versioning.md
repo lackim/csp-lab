@@ -6,7 +6,7 @@ Three version numbers matter here and they have different meanings:
 | --- | --- | --- |
 | libcsp library and API | v2.1, pinned as a Git submodule commit; or a local checkout | Build time (`--libcsp-path`) |
 | CSP wire protocol | v1 or v2 | `csp-lab up --protocol 1` or `--protocol 2` |
-| csp-lab CLI, Python, pytest, and MCP API | 0.5.x prototype | Project release |
+| csp-lab CLI, Python, pytest, and MCP API | 0.6.x prototype | Project release |
 
 The image builds its hub, probe, and demo nodes against libcsp v2.1. Selecting `--protocol 1` changes the wire format used by that library; it does **not** switch to libcsp 1.x. Since 0.6.0, `--legacy-node 2` or `--legacy-node 3` runs that demo node on libcsp 1.x instead, which needs `--protocol 1`. The two simulated nodes and the probe always use the same protocol setting. A running lab must be stopped before switching protocols.
 
@@ -23,6 +23,9 @@ program to build. A libcsp `develop` (2.2) checkout was checked by hand to build
 Version 0.5.0 adds `send`, `stats`, and `soak` and the matching MCP tools. They
 need the 0.5.0 image, whose nodes echo on port 10 and answer `CSP_BUF_FREE` and
 CMP `IF_STATS`; see the [0.5.0 changes](https://github.com/lackim/csp-lab/blob/main/docs/releases/0.5.0.md).
+Version 0.6.0 adds `--legacy-node`, which runs demo nodes on libcsp 1.x beside
+libcsp 2.1 on one CSP v1 network. It needs the 0.6.0 image, which carries the
+libcsp 1.x build; see the [0.6.0 changes](https://github.com/lackim/csp-lab/blob/main/docs/releases/0.6.0.md).
 
 ## Updating libcsp 2.x
 
