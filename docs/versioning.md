@@ -6,7 +6,7 @@ Three version numbers matter here and they have different meanings:
 | --- | --- | --- |
 | libcsp library and API | v2.1, pinned as a Git submodule commit; or a local checkout | Build time (`--libcsp-path`) |
 | CSP wire protocol | v1 or v2 | `csp-lab up --protocol 1` or `--protocol 2` |
-| csp-lab CLI, Python, pytest, and MCP API | 0.4.x prototype | Project release |
+| csp-lab CLI, Python, pytest, and MCP API | 0.5.x prototype | Project release |
 
 The current image always builds against libcsp v2.1. Selecting `--protocol 1` changes the wire format used by that library; it does **not** build libcsp 1.x. The two simulated nodes and the probe always use the same protocol setting. A running lab must be stopped before switching protocols.
 
@@ -20,6 +20,9 @@ Version 0.4.0 can build the native image from a local libcsp checkout with
 `doctor`; see the [0.4.0 changes](https://github.com/lackim/csp-lab/blob/main/docs/releases/0.4.0.md).
 A local checkout must stay API-compatible with libcsp 2.1 for the lab's native
 program to build. A libcsp `develop` (2.2) checkout was checked by hand to build and pass `doctor` on both protocols.
+Version 0.5.0 adds `send`, `stats`, and `soak` and the matching MCP tools. They
+need the 0.5.0 image, whose nodes echo on port 10 and answer `CSP_BUF_FREE` and
+CMP `IF_STATS`; see the [0.5.0 changes](https://github.com/lackim/csp-lab/blob/main/docs/releases/0.5.0.md).
 
 ## Updating libcsp 2.x
 
