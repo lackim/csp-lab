@@ -1,0 +1,5 @@
+# Toolchain for running libcsp's Check unit tests in the demo.
+FROM debian:bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config check libzmq3-dev libyaml-dev \
+ && rm -rf /var/lib/apt/lists/*
