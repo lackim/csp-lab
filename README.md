@@ -2,6 +2,10 @@
 
 A local CubeSat Space Protocol test environment powered by [libcsp](https://github.com/libcsp/libcsp). Run your application image beside two demo nodes and a ZMQ hub in Docker, then check real request/reply behavior with Python and pytest. The CLI and MCP server provide lab diagnostics.
 
+![libcsp #1048: regression tests fail, pass with the fix, then csp-lab builds a CSP v2 network from the fixed checkout and pings its nodes](https://raw.githubusercontent.com/lackim/csp-lab/main/docs/demo/csp-lab-demo.gif)
+
+The recording replays a [libcsp bug fix](https://github.com/lackim/csp-agent-skills/blob/main/examples/rtable-last-slot-1048.md) checked with `--libcsp-path` ([how it is made](https://github.com/lackim/csp-lab/blob/main/docs/demo/README.md)).
+
 ## Quick start
 
 With [uv](https://docs.astral.sh/uv/) and Docker Compose installed and Docker running:
