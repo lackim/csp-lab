@@ -39,6 +39,18 @@ for protocol in 1 2; do
   uv run --locked csp-lab down
 done
 
+# A libcsp 1.x node beside a libcsp 2.x node on one CSP v1 network.
+uv run --locked csp-lab up --protocol 1 --build --legacy-node 3 --json | grep -q '"legacyNodes":\[3\]'
+uv run --locked csp-lab topology --json | grep -q '"legacyNodes":\[3\]'
+uv run --locked csp-lab doctor --json
+for node in 2 3; do
+  uv run --locked csp-lab send "$node" --payload 00ff --json | grep -q '"replied":true,"reply":"00ff"'
+  uv run --locked csp-lab stats "$node" --json
+  uv run --locked csp-lab soak "$node" --count 500 --size 128 --json
+done
+uv run --locked python tests/mcp_smoke.py
+uv run --locked csp-lab down
+
 # A caller's libcsp checkout must be what gets compiled, and the lab must say so.
 libcsp_dir="$integration_dir/libcsp"
 git clone --quiet vendor/libcsp "$libcsp_dir"

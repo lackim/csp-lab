@@ -104,6 +104,9 @@ def test_failed_startup_cleans_up(lab_root: Path, monkeypatch: pytest.MonkeyPatc
 def test_local_build_uses_source_checkout(lab_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (lab_root / "Dockerfile").touch()
     (lab_root / "vendor" / "libcsp").mkdir(parents=True)
+    (lab_root / "vendor" / "libcsp" / "CMakeLists.txt").touch()
+    (lab_root / "vendor" / "libcsp-1").mkdir()
+    (lab_root / "vendor" / "libcsp-1" / "wscript").touch()
     fake_docker(
         lab_root,
         'printf "%s|%s|%s\\n" "$CSP_LAB_IMAGE" "$CSP_LAB_BUILD_CONTEXT" '

@@ -65,6 +65,17 @@ Since 0.5.0, three commands exercise a node beyond ping:
 - `stats <address>` reads the node's free packet buffers through the standard `CSP_BUF_FREE` service and its ZMQ interface counters (`tx`, `rx`, `txError`, `rxError`, `drop`, `frame`, bytes) through CMP `IF_STATS`.
 - `soak <address> [--count 1000] [--size 64]` echoes packets one at a time through port 10 and compares the statistics before and after. It reports `sent`, `received`, `mismatched`, `lost`, `buffersLost`, and the increase of each error counter, and exits nonzero unless every echo returned intact with no buffer lost and no error counter raised. Use it to check a libcsp change for buffer leaks and dropped packets.
 
+### libcsp 1.x nodes
+
+Since 0.6.0, a lab on CSP v1 can run one or both demo nodes on libcsp 1.x, which much flight software still uses, beside libcsp 2.x for the hub, the probe, and the other node:
+
+```sh
+uvx csp-lab up --protocol 1 --legacy-node 3
+uvx csp-lab soak 3
+```
+
+The legacy node serves the same things as a 2.x demo node: ping, echo on port 10, `CSP_BUF_FREE`, and CMP `IF_STATS` only. So `ping`, `send`, `stats`, `soak`, `doctor`, and the MCP tools work on it unchanged. `up`, `status`, `topology`, and `doctor` list it under `legacyNodes`. It is built from the `libcsp-1` branch at a pinned commit; see [versioning](https://github.com/lackim/csp-lab/blob/main/docs/versioning.md) for what was tested and what a mixed network does not cover, such as routing through a `via` node.
+
 ## MCP
 
 Start the lab first, then configure an MCP client to launch `csp-lab mcp` over stdio:
@@ -174,4 +185,4 @@ The GitHub Actions workflow is configured to run both checks on Ubuntu with Dock
 
 ## Scope and license
 
-This lab uses the pinned libcsp release as a build dependency and selects CSP v1 or v2 as a runtime protocol. It does not build against historical libcsp 1.x releases or operate mixed-version networks. ZMQ is the only transport in this lab. The project is licensed under [MIT](https://github.com/lackim/csp-lab/blob/main/LICENSE); the libcsp submodule retains its own license. Thanks to the libcsp and ZeroMQ projects that make the image possible; their licenses and source links are listed in [THIRD_PARTY_NOTICES.md](https://github.com/lackim/csp-lab/blob/main/THIRD_PARTY_NOTICES.md).
+This lab uses the pinned libcsp release as a build dependency and selects CSP v1 or v2 as a runtime protocol. With `--legacy-node`, it also runs demo nodes on libcsp 1.x (LGPL-2.1, linked dynamically) on the same CSP v1 network. It does not mix CSP v1 and v2 wire formats in one lab. ZMQ is the only transport in this lab. The project is licensed under [MIT](https://github.com/lackim/csp-lab/blob/main/LICENSE); the libcsp submodule retains its own license. Thanks to the libcsp and ZeroMQ projects that make the image possible; their licenses and source links are listed in [THIRD_PARTY_NOTICES.md](https://github.com/lackim/csp-lab/blob/main/THIRD_PARTY_NOTICES.md).

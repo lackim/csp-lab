@@ -8,7 +8,7 @@ Three version numbers matter here and they have different meanings:
 | CSP wire protocol | v1 or v2 | `csp-lab up --protocol 1` or `--protocol 2` |
 | csp-lab CLI, Python, pytest, and MCP API | 0.5.x prototype | Project release |
 
-The current image always builds against libcsp v2.1. Selecting `--protocol 1` changes the wire format used by that library; it does **not** build libcsp 1.x. The two simulated nodes and the probe always use the same protocol setting. A running lab must be stopped before switching protocols.
+The image builds its hub, probe, and demo nodes against libcsp v2.1. Selecting `--protocol 1` changes the wire format used by that library; it does **not** switch to libcsp 1.x. Since 0.6.0, `--legacy-node 2` or `--legacy-node 3` runs that demo node on libcsp 1.x instead, which needs `--protocol 1`. The two simulated nodes and the probe always use the same protocol setting. A running lab must be stopped before switching protocols.
 
 Version 0.3 adds custom application images, raw request/reply, and pytest failure
 diagnostics. Use the native image matching the Python package version; 0.2 images
@@ -30,7 +30,9 @@ Update the pinned submodule in a dedicated change. Check the C API and ZMQ build
 
 ## Historical libcsp 1.x
 
-libcsp 1.x has materially different build and API surfaces. If support becomes useful, add a separate legacy native build and adapter, with its own pinned revision and CI job. Do not switch native library generations implicitly based on `--protocol`; that option is reserved for the wire protocol. A mixed v1/v2 network is outside this lab's scope.
+libcsp 1.x has materially different build and API surfaces. The image carries a separate build of the `libcsp-1` branch (submodule `vendor/libcsp-1`, built with waf as a shared library) and a node program for it, `native/legacy_node.c`. It runs only when `--legacy-node` selects it; `--protocol` never switches library generations, because that option is reserved for the wire protocol.
+
+A lab with `--legacy-node` is a mixed-library network on one CSP v1 wire format: libcsp 1.x and 2.x nodes on one ZMQ hub. It relies on the 2.x option `CSP_FIXUP_V1_ZMQ_LITTLE_ENDIAN` (on by default), and was tested on little-endian hosts only. Routing through a `via` node is not part of the lab: libcsp 2.x ignores `via` on ZMQ, so a 2.x node cannot route through a 1.x router. A mix of CSP v1 and v2 wire formats in one lab remains unsupported.
 
 ## Support matrix
 
@@ -39,5 +41,5 @@ libcsp 1.x has materially different build and API surfaces. If support becomes u
 | libcsp v2.1 | CSP v1 | Tested locally; covered by the CI workflow |
 | libcsp v2.1 | CSP v2 | Tested locally; covered by the CI workflow |
 | Local libcsp 2.x checkout | CSP v1 and v2 | `--libcsp-path`; CI covers a clone of the pinned tree |
-| libcsp 1.x | CSP v1 | Unsupported |
-| Any library | Mixed CSP v1/v2 in one lab | Unsupported |
+| libcsp 1.x (`libcsp-1` branch) beside v2.1 | CSP v1 | `--legacy-node`; covered by the CI workflow on x86-64 |
+| Any library | Mixed CSP v1/v2 wire formats in one lab | Unsupported |

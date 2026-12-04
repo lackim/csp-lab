@@ -8,6 +8,7 @@ test/*
 !test/native-bounds/**
 skills-lock.json
 vendor/libcsp/.git
+vendor/libcsp-1/.git
 .venv
 .local
 __pycache__
