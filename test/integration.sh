@@ -32,6 +32,9 @@ for protocol in 1 2; do
   uv run --locked csp-lab up --protocol "$protocol" --build
   uv run --locked csp-lab status --json
   uv run --locked csp-lab doctor --json
+  uv run --locked csp-lab send 2 --payload 00ff --json | grep -q '"replied":true,"reply":"00ff"'
+  uv run --locked csp-lab stats 3 --json
+  uv run --locked csp-lab soak 2 --count 500 --size 128 --json
   uv run --locked python tests/mcp_smoke.py
   uv run --locked csp-lab down
 done

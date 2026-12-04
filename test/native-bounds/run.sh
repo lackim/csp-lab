@@ -34,6 +34,13 @@ for protocol in 1 2; do
   [ "$ready" = 1 ]
   ./csp-lab-frame-injector "$protocol"
   kill -0 "$hub_pid" "$node_pid"
+  ./csp-lab-service-guard "$protocol"
+  kill -0 "$hub_pid" "$node_pid"
+  ./csp-lab-native stats "$protocol" 4 2 | tee "$logs/stats-$protocol" | grep -q '^{"status":"ok","stats":'
+  ./csp-lab-native soak "$protocol" 4 2 300 200 | tee "$logs/soak-$protocol"
+  grep -q '"sent":300,"received":300,"mismatched":0,"lost":0' "$logs/soak-$protocol"
+  # Buffers free before and after the soak must match: nothing leaked.
+  [ "$(grep -o '"buffersFree":[0-9]*' "$logs/soak-$protocol" | sort -u | wc -l)" = 1 ]
   # The stock probe expects DNS name "hub"; the test container maps it to localhost.
   ./csp-lab-native probe "$protocol" 4 2 | tee "$logs/probe-$protocol" | grep '"reachable":true'
   kill "$node_pid" "$hub_pid"

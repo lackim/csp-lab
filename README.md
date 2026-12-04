@@ -59,6 +59,12 @@ To test CSP v1, start a fresh lab with `up --protocol 1`. `up` refuses to change
 
 `up` waits up to 30 seconds for both demo nodes to answer a CSP ping. The CLI commands are `up`, `down`, `status`, `topology`, `ping <address>`, and `doctor`. `status` checks whether the hub and both nodes are running in Docker. Use `--json` for machine-readable output. `ping` and `doctor` return a nonzero exit code when a node does not respond. Addresses must be 1–31 for CSP v1 or 1–16383 for CSP v2. The demo nodes use addresses 2 and 3; the probe uses address 4.
 
+Since 0.5.0, three commands exercise a node beyond ping:
+
+- `send <address> [--port 10] [--payload HEX] [--timeout-ms 1500]` sends one packet to an application port (10–63) and prints the reply as hexadecimal. The demo nodes echo on port 10. It sends once, without retries, and exits nonzero when no reply arrives.
+- `stats <address>` reads the node's free packet buffers through the standard `CSP_BUF_FREE` service and its ZMQ interface counters (`tx`, `rx`, `txError`, `rxError`, `drop`, `frame`, bytes) through CMP `IF_STATS`.
+- `soak <address> [--count 1000] [--size 64]` echoes packets one at a time through port 10 and compares the statistics before and after. It reports `sent`, `received`, `mismatched`, `lost`, `buffersLost`, and the increase of each error counter, and exits nonzero unless every echo returned intact with no buffer lost and no error counter raised. Use it to check a libcsp change for buffer leaks and dropped packets.
+
 ## MCP
 
 Start the lab first, then configure an MCP client to launch `csp-lab mcp` over stdio:
@@ -76,7 +82,7 @@ Start the lab first, then configure an MCP client to launch `csp-lab mcp` over s
 
 With `uv tool install`, set the command to `csp-lab` and the argument to `mcp`. GUI clients may not see the shell's `PATH`; use the full path to `uvx` or the installed `csp-lab` executable when needed. For a local clone after `uv sync`, use `/absolute/path/to/csp-lab/.venv/bin/csp-lab` as the command. Keep the lab running in a separate terminal while using the MCP tools.
 
-The stdio server provides `csp_topology`, `csp_ping`, and `csp_diagnose`. It does not expose commands that reboot, shut down, or read or write node memory. The simulated server binds only the CSP ping service port.
+The stdio server provides `csp_topology`, `csp_ping`, `csp_diagnose`, and `csp_stats`, which are read-only, and `csp_send` and `csp_soak`, which send packets to application ports and are annotated as not read-only. No tool reboots or shuts down a node, reads or writes node memory, or changes routes. The demo nodes bind ping, `CSP_BUF_FREE`, the CMP port, and echo on port 10. Their CMP handler answers `IF_STATS` only and drops `PEEK`, `POKE`, `ROUTE_SET`, `CLOCK`, and `IDENT`; reboot and shutdown ports are not bound. `csp_send` reaches only ports 10–63.
 
 ## Python tests
 
@@ -147,7 +153,7 @@ uv run --locked csp-lab up --protocol 2 --libcsp-path ../libcsp
 uv run --locked csp-lab doctor --json
 ```
 
-This is the layer 2 check in the `verify` skill of [csp-agent-skills](https://github.com/lackim/csp-agent-skills), agent skills for libcsp work; its [case study of libcsp #1048](https://github.com/lackim/csp-agent-skills/blob/main/examples/rtable-last-slot-1048.md) shows a full run. `--libcsp-path` implies `--build` and still needs this repository's checkout for the Dockerfile. A compile error in your tree fails `up` and shows the compiler output. `up`, `status`, and `doctor` report a `libcsp` object with `source` (`local`), `path`, `version` from libcsp's `CMakeLists.txt`, `revision` (the checkout's commit, with `-dirty` when it has uncommitted changes), and `labPatch`. The lab's [ZMQ frame guard](https://github.com/lackim/csp-lab/blob/main/patches/libcsp/README.md) is applied when it applies cleanly. Otherwise `labPatch` is `skipped` and your libcsp runs unmodified. Your branch must stay API-compatible with libcsp 2.1 for the lab's native node program to build. Custom node images build their own libcsp and are not affected by this option.
+This is the layer 2 check in the `verify` skill of [csp-agent-skills](https://github.com/lackim/csp-agent-skills), agent skills for libcsp work; its [case study of libcsp #1048](https://github.com/lackim/csp-agent-skills/blob/main/examples/rtable-last-slot-1048.md) shows a full run. `--libcsp-path` implies `--build` and still needs this repository's checkout for the Dockerfile. A compile error in your tree fails `up` and shows the compiler output. `up`, `status`, and `doctor` report a `libcsp` object with `source` (`local`), `path`, `version` from libcsp's `CMakeLists.txt`, `revision` (the checkout's commit, with `-dirty` when it has uncommitted changes), and `labPatch`. The lab's [ZMQ frame guard](https://github.com/lackim/csp-lab/blob/main/patches/libcsp/README.md) is applied when it applies cleanly. Otherwise `labPatch` is `skipped` and your libcsp runs unmodified. Your branch must stay API-compatible with libcsp 2.1 for the lab's native node program to build. Custom node images build their own libcsp and are not affected by this option. With 0.5.0 or newer, follow `doctor` with `csp-lab soak 2` on each protocol to check the build for lost buffers and packets.
 
 ## What is tested
 
@@ -159,7 +165,9 @@ bash test/integration.sh
 
 `bash test/native-bounds.sh` builds a separate AddressSanitizer image, verifies
 frame boundaries directly, and injects malformed ZMQ frames into a live hub and
-node for both protocol versions. The build applies the documented
+node for both protocol versions. It also checks that a node refuses every
+management request except interface statistics, and that a 300-packet soak
+loses no packets or buffers. The build applies the documented
 [local libcsp guards](https://github.com/lackim/csp-lab/blob/main/patches/libcsp/README.md) without modifying the pinned submodule.
 
 The GitHub Actions workflow is configured to run both checks on Ubuntu with Docker Compose. The integration script uses its own temporary `XDG_STATE_HOME` and unique `CSP_LAB_PROJECT`, and cleans only those resources on exit, including after a failure. It does not adopt checkout-based legacy labs. If cleanup fails, it reports the project and retains the temporary state for recovery.

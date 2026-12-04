@@ -31,7 +31,8 @@ COPY test/native-bounds ./test/native-bounds
 RUN cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug -DCSP_LAB_BUILD_TESTS=ON \
     -DCMAKE_C_FLAGS='-fsanitize=address -fno-omit-frame-pointer' \
     -DCMAKE_EXE_LINKER_FLAGS='-fsanitize=address' && \
-    cmake --build build --target csp-lab-frame-tests csp-lab-frame-injector csp-lab-native zmqproxy
+    cmake --build build --target csp-lab-frame-tests csp-lab-frame-injector \
+    csp-lab-service-guard csp-lab-native zmqproxy
 ENV ASAN_OPTIONS=detect_leaks=0:abort_on_error=1
 ENTRYPOINT ["bash", "/app/test/native-bounds/run.sh"]
 

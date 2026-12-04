@@ -15,6 +15,7 @@ from contextlib import ExitStack, contextmanager
 from importlib.metadata import version
 from importlib.resources import as_file, files
 from pathlib import Path
+from typing import Any
 
 from filelock import FileLock, Timeout
 from pydantic import ValidationError
@@ -25,11 +26,15 @@ from csp_lab.models import (
     LibcspBuild,
     PingResult,
     Protocol,
+    SendResult,
+    SoakErrors,
+    SoakResult,
+    StatsResult,
     StatusResult,
     TopologyResult,
 )
 from csp_lab.nodes import Node
-from csp_lab.requests import RequestTimeout
+from csp_lab.requests import RequestTimeout, validate_request
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE_HOME = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
@@ -823,6 +828,151 @@ def request_with_protocol(
         ):
             return bytes.fromhex(reply)
     raise RuntimeError("Request probe returned an invalid result.")
+
+
+ECHO_PORT = 10
+SOAK_MAX_COUNT = 10000
+SOAK_SIZES = (4, 256)
+
+
+def parse_node_target(value: str, protocol: Protocol) -> int:
+    """A single node: not the probe's own address and not the broadcast address."""
+    target = parse_address(value, protocol)
+    if target == 4 or target == (31 if protocol == 1 else 16383):
+        raise ValueError("Address must be a node, not the probe (4) or the broadcast address.")
+    return target
+
+
+def _status_line(output: str) -> dict[str, Any]:
+    # Never include probe output in errors: it can contain application bytes.
+    lines = [line for line in output.splitlines() if line.startswith('{"status":')]
+    if len(lines) != 1:
+        raise RuntimeError("Probe returned no unique JSON result.")
+    try:
+        result = json.loads(lines[0])
+    except (ValueError, RecursionError) as exc:
+        raise RuntimeError("Probe returned invalid JSON.") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("Probe returned an invalid result.")
+    return result
+
+
+def stats_with_protocol(
+    target: int, protocol: Protocol, image: str, owner: ProbeOwner
+) -> StatsResult:
+    """Read free buffers (CSP_BUF_FREE) and interface counters (CMP IF_STATS) from a node."""
+    parse_node_target(str(target), protocol)
+    result = _status_line(owner.execute(["stats", str(protocol), "4", str(target)], image))
+    if result == {"status": "timeout"}:
+        raise RuntimeError(f"Node {target} did not answer the statistics services.")
+    try:
+        stats = StatsResult.model_validate(result.get("stats"))
+    except ValidationError as exc:
+        raise RuntimeError("Probe returned an invalid result.") from exc
+    if result.get("status") != "ok" or stats.target != target:
+        raise RuntimeError("Probe returned an invalid result.")
+    return stats
+
+
+def soak_with_protocol(
+    target: int, count: int, size: int, protocol: Protocol, image: str, owner: ProbeOwner
+) -> SoakResult:
+    """Echo COUNT packets of SIZE bytes and compare the node's statistics before and after."""
+    parse_node_target(str(target), protocol)
+    if type(count) is not int or not 1 <= count <= SOAK_MAX_COUNT:
+        raise ValueError(f"Count must be an integer between 1 and {SOAK_MAX_COUNT}.")
+    if type(size) is not int or not SOAK_SIZES[0] <= size <= SOAK_SIZES[1]:
+        raise ValueError(f"Size must be an integer between {SOAK_SIZES[0]} and {SOAK_SIZES[1]}.")
+    output = owner.execute(
+        ["soak", str(protocol), "4", str(target), str(count), str(size)], image, timeout=120
+    )
+    result = _status_line(output)
+    if result == {"status": "timeout"}:
+        raise RuntimeError(f"Node {target} did not answer the statistics services.")
+    try:
+        before = StatsResult.model_validate(result.pop("before", None))
+        after_data = result.pop("after", None)
+        after = None if after_data is None else StatsResult.model_validate(after_data)
+    except ValidationError as exc:
+        raise RuntimeError("Probe returned an invalid result.") from exc
+    if result.pop("status", None) != "ok" or before.target != target:
+        raise RuntimeError("Probe returned an invalid result.")
+    buffers_lost = None if after is None else before.buffers_free - after.buffers_free
+    errors = None
+    if after is not None:
+        old, new = before.interface, after.interface
+        errors = SoakErrors(
+            txError=new.tx_error - old.tx_error,
+            rxError=new.rx_error - old.rx_error,
+            drop=new.drop - old.drop,
+            frame=new.frame - old.frame,
+        )
+    try:
+        soak = SoakResult.model_validate(
+            {
+                **result,
+                "target": target,
+                "buffersLost": buffers_lost,
+                "errors": errors,
+                "healthy": False,
+                "before": before,
+                "after": after,
+            }
+        )
+    except ValidationError as exc:
+        raise RuntimeError("Probe returned an invalid result.") from exc
+    if (soak.count, soak.size) != (count, size):
+        raise RuntimeError("Probe returned an invalid result.")
+    soak.healthy = (
+        soak.received == count
+        and soak.mismatched == 0
+        and soak.lost == 0
+        and buffers_lost is not None
+        and buffers_lost <= 0
+        and errors is not None
+        and not any(errors.model_dump().values())
+    )
+    return soak
+
+
+def send_with_protocol(
+    target: int,
+    port: int,
+    payload: bytes,
+    timeout_ms: int,
+    protocol: Protocol,
+    image: str,
+    owner: ProbeOwner,
+) -> SendResult:
+    """Send one packet to an application port (10-63) and wait for one reply."""
+    parse_node_target(str(target), protocol)
+    validate_request(port, payload, timeout_ms)
+    try:
+        reply = request_with_protocol(target, port, payload, timeout_ms, protocol, image, owner)
+    except RequestTimeout:
+        return SendResult(target=target, port=port, replied=False, reply=None)
+    return SendResult(target=target, port=port, replied=True, reply=reply.hex())
+
+
+def _state_probe() -> tuple[LabState, str, ProbeOwner]:
+    state = require_state()
+    project = state_project(state)
+    return state, state_image(state), ProbeOwner(project)
+
+
+def stats(target: int) -> StatsResult:
+    state, image, owner = _state_probe()
+    return stats_with_protocol(target, state.protocol, image, owner)
+
+
+def soak(target: int, count: int, size: int) -> SoakResult:
+    state, image, owner = _state_probe()
+    return soak_with_protocol(target, count, size, state.protocol, image, owner)
+
+
+def send(target: int, port: int, payload: bytes, timeout_ms: int) -> SendResult:
+    state, image, owner = _state_probe()
+    return send_with_protocol(target, port, payload, timeout_ms, state.protocol, image, owner)
 
 
 def topology_for_protocol(protocol: Protocol, addresses: tuple[int, ...] = ()) -> TopologyResult:

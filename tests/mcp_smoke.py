@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sys
+from typing import Any
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -19,14 +20,20 @@ async def main() -> None:
         async with ClientSession(read, write) as session:
             await session.initialize()
             tools = await session.list_tools()
-            assert sorted(tool.name for tool in tools.tools) == [
-                "csp_diagnose",
-                "csp_ping",
-                "csp_topology",
-            ]
-            assert all(tool.annotations and tool.annotations.read_only_hint for tool in tools.tools)
+            read_only = {
+                tool.name: bool(tool.annotations and tool.annotations.read_only_hint)
+                for tool in tools.tools
+            }
+            assert read_only == {
+                "csp_diagnose": True,
+                "csp_ping": True,
+                "csp_send": False,
+                "csp_soak": False,
+                "csp_stats": True,
+                "csp_topology": True,
+            }
 
-            async def call(name: str, arguments: dict[str, int] | None = None) -> dict[str, object]:
+            async def call(name: str, arguments: dict[str, object] | None = None) -> dict[str, Any]:
                 result = await session.call_tool(name, arguments or {})
                 assert not result.is_error, result
                 assert result.content and result.content[0].type == "text"
@@ -43,6 +50,21 @@ async def main() -> None:
             maximum = 31 if topology["protocol"] == 1 else 16383
             invalid = await session.call_tool("csp_ping", {"address": maximum + 1})
             assert invalid.is_error
+
+            echo = await call("csp_send", {"address": 2, "payload_hex": "68656c6c6f"})
+            assert echo == {"target": 2, "port": 10, "replied": True, "reply": "68656c6c6f"}
+            stats = await call("csp_stats", {"address": 3})
+            assert stats["buffersFree"] > 0 and stats["interface"]["name"] == "ZMQHUB"
+            soak = await call("csp_soak", {"address": 3, "count": 200, "size": 32})
+            assert soak["healthy"] is True and soak["received"] == 200, soak
+            for name, arguments in (
+                ("csp_send", {"address": 2, "port": 9}),
+                ("csp_send", {"address": 2, "payload_hex": "abc"}),
+                ("csp_stats", {"address": 4}),
+                ("csp_soak", {"address": 2, "count": 0}),
+            ):
+                invalid = await session.call_tool(name, arguments)
+                assert invalid.is_error, (name, arguments)
             print(f"MCP smoke test passed for CSP v{topology['protocol']}")
 
 
