@@ -79,3 +79,55 @@ class DiagnoseResult(OmitUnknownLibcsp):
     nodes: list[PingResult]
     image_ids: dict[int, str] = Field(default_factory=dict, alias="imageIds")
     libcsp: LibcspBuild | None = None
+
+
+class InterfaceStats(LabModel):
+    """libcsp interface counters, as the node reports them over CMP IF_STATS."""
+
+    name: str
+    tx: int
+    rx: int
+    tx_error: int = Field(alias="txError")
+    rx_error: int = Field(alias="rxError")
+    drop: int
+    autherr: int
+    frame: int
+    tx_bytes: int = Field(alias="txBytes")
+    rx_bytes: int = Field(alias="rxBytes")
+
+
+class StatsResult(LabModel):
+    target: int
+    buffers_free: int = Field(alias="buffersFree")
+    interface: InterfaceStats
+
+
+class SendResult(LabModel):
+    target: int
+    port: int
+    replied: StrictBool
+    reply: str | None
+
+
+class SoakErrors(LabModel):
+    """Increase of each error counter on the node during the soak."""
+
+    tx_error: int = Field(alias="txError")
+    rx_error: int = Field(alias="rxError")
+    drop: int
+    frame: int
+
+
+class SoakResult(LabModel):
+    target: int
+    count: int
+    size: int
+    sent: int
+    received: int
+    mismatched: int
+    lost: int
+    buffers_lost: int | None = Field(alias="buffersLost")
+    errors: SoakErrors | None
+    healthy: bool
+    before: StatsResult
+    after: StatsResult | None

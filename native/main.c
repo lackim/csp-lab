@@ -1,6 +1,8 @@
 #include <csp/csp.h>
+#include <csp/csp_cmp.h>
 #include <csp/interfaces/csp_if_zmqhub.h>
 
+#include <endian.h>
 #include <pthread.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -155,36 +157,185 @@ static int request_reply(uint16_t address, uint16_t target, uint8_t port,
     return 0;
 }
 
+/* Demo node services beyond ping. Application ports start at 10. */
+#define ECHO_PORT 10
+#define SERVICE_TIMEOUT_MS 1000
+#define ECHO_TIMEOUT_MS 500
+#define SOAK_DEADLINE_MS 60000
+#define SOAK_MAX_COUNT 10000
+#define SOAK_MIN_SIZE 4
+#define SOAK_MAX_SIZE 256
+
+struct node_stats {
+    uint32_t buffers_free, tx, rx, tx_error, rx_error, drop, autherr, frame, txbytes, rxbytes;
+};
+
+/* Free buffers via CSP_BUF_FREE and ZMQ interface counters via CMP IF_STATS. */
+static int read_stats(uint16_t target, struct node_stats *stats) {
+    if (csp_get_buf_free(target, SERVICE_TIMEOUT_MS, &stats->buffers_free) != CSP_ERR_NONE)
+        return -1;
+    struct csp_cmp_message msg;
+    memset(&msg, 0, sizeof(msg));
+    strncpy(msg.if_stats.interface, CSP_ZMQHUB_IF_NAME, sizeof(msg.if_stats.interface) - 1);
+    if (csp_cmp_if_stats(target, SERVICE_TIMEOUT_MS, &msg) != CSP_ERR_NONE ||
+        msg.type != CSP_CMP_REPLY || msg.code != CSP_CMP_IF_STATS)
+        return -1;
+    stats->tx = be32toh(msg.if_stats.tx);
+    stats->rx = be32toh(msg.if_stats.rx);
+    stats->tx_error = be32toh(msg.if_stats.tx_error);
+    stats->rx_error = be32toh(msg.if_stats.rx_error);
+    stats->drop = be32toh(msg.if_stats.drop);
+    stats->autherr = be32toh(msg.if_stats.autherr);
+    stats->frame = be32toh(msg.if_stats.frame);
+    stats->txbytes = be32toh(msg.if_stats.txbytes);
+    stats->rxbytes = be32toh(msg.if_stats.rxbytes);
+    return 0;
+}
+
+static void print_stats(uint16_t target, const struct node_stats *s) {
+    printf("{\"target\":%u,\"buffersFree\":%u,\"interface\":{\"name\":\"%s\",\"tx\":%u,\"rx\":%u,"
+           "\"txError\":%u,\"rxError\":%u,\"drop\":%u,\"autherr\":%u,\"frame\":%u,"
+           "\"txBytes\":%u,\"rxBytes\":%u}}",
+           (unsigned int)target, s->buffers_free, CSP_ZMQHUB_IF_NAME, s->tx, s->rx, s->tx_error,
+           s->rx_error, s->drop, s->autherr, s->frame, s->txbytes, s->rxbytes);
+}
+
+static int stats_once(uint16_t target) {
+    struct node_stats stats;
+    if (read_stats(target, &stats) != 0) {
+        printf("{\"status\":\"timeout\"}\n");
+        return 0;
+    }
+    printf("{\"status\":\"ok\",\"stats\":");
+    print_stats(target, &stats);
+    printf("}\n");
+    return 0;
+}
+
+static void soak_pattern(uint8_t *data, unsigned int sequence, unsigned int size) {
+    data[0] = (uint8_t)(sequence >> 24);
+    data[1] = (uint8_t)(sequence >> 16);
+    data[2] = (uint8_t)(sequence >> 8);
+    data[3] = (uint8_t)sequence;
+    for (unsigned int b = 4; b < size; b++) data[b] = (uint8_t)(sequence * 31u + b);
+}
+
+/* Echo COUNT packets one at a time and read the node's statistics before and after. */
+static int soak(uint16_t target, unsigned int count, unsigned int size) {
+    struct node_stats before, after;
+    if (read_stats(target, &before) != 0) {
+        printf("{\"status\":\"timeout\"}\n");
+        return 0;
+    }
+    csp_conn_t *conn = csp_connect(CSP_PRIO_NORM, target, ECHO_PORT, 0, CSP_O_NONE);
+    if (conn == NULL) return 1;
+    uint8_t expected[SOAK_MAX_SIZE];
+    unsigned int sent = 0, received = 0, mismatched = 0, lost = 0;
+    const uint64_t deadline = now_ms() + SOAK_DEADLINE_MS;
+    for (unsigned int i = 0; i < count && now_ms() < deadline; i++) {
+        csp_packet_t *packet = csp_buffer_get(0);
+        if (packet == NULL) break;
+        soak_pattern(expected, i, size);
+        memcpy(packet->data, expected, size);
+        packet->length = (uint16_t)size;
+        csp_send(conn, packet);
+        sent++;
+        const uint64_t until = now_ms() + ECHO_TIMEOUT_MS;
+        bool matched = false;
+        while (!matched) {
+            uint64_t current = now_ms();
+            if (current >= until) break;
+            csp_packet_t *reply = csp_read(conn, (uint32_t)(until - current));
+            if (reply == NULL) break;
+            matched = reply->id.src == target && reply->length == size &&
+                      memcmp(reply->data, expected, size) == 0;
+            csp_buffer_free(reply);
+            if (!matched) mismatched++;
+        }
+        if (matched) received++;
+        else lost++;
+    }
+    csp_close(conn);
+    /* The node closes its side after 100 ms without packets. */
+    usleep(300000);
+    bool after_ok = read_stats(target, &after) == 0;
+    printf("{\"status\":\"ok\",\"count\":%u,\"size\":%u,\"sent\":%u,\"received\":%u,"
+           "\"mismatched\":%u,\"lost\":%u,\"before\":",
+           count, size, sent, received, mismatched, lost);
+    print_stats(target, &before);
+    printf(",\"after\":");
+    if (after_ok) print_stats(target, &after);
+    else printf("null");
+    printf("}\n");
+    return 0;
+}
+
+/* The stock CMP handler also peeks and pokes memory and sets routes and the clock.
+ * Demo nodes answer interface statistics only and drop everything else. */
+static void handle_cmp(csp_packet_t *packet) {
+    struct csp_cmp_message *cmp = (struct csp_cmp_message *)packet->data;
+    if (packet->length == CMP_SIZE(if_stats) && cmp->type == CSP_CMP_REQUEST &&
+        cmp->code == CSP_CMP_IF_STATS) {
+        cmp->if_stats.interface[sizeof(cmp->if_stats.interface) - 1] = '\0';
+        csp_service_handler(packet);
+        return;
+    }
+    csp_buffer_free(packet);
+}
+
+static void serve_packet(csp_conn_t *conn, csp_packet_t *packet) {
+    switch (packet->id.dport) {
+    case ECHO_PORT:
+        csp_send(conn, packet);
+        break;
+    case CSP_CMP:
+        handle_cmp(packet);
+        break;
+    case CSP_PING:
+    case CSP_BUF_FREE:
+        csp_service_handler(packet);
+        break;
+    default:
+        csp_buffer_free(packet);
+    }
+}
+
 int main(int argc, char **argv) {
     bool request = argc == 7 && strcmp(argv[1], "request") == 0;
+    bool stats = argc == 5 && strcmp(argv[1], "stats") == 0;
+    bool soak_mode = argc == 7 && strcmp(argv[1], "soak") == 0;
     bool server = argc == 5 && strcmp(argv[1], "server") == 0;
     bool ping = argc >= 5 && argc <= 4 + MAX_TARGETS && strcmp(argv[1], "probe") == 0;
-    if (!request && !server && !ping) {
+    if (!request && !stats && !soak_mode && !server && !ping) {
         fprintf(stderr, "usage: csp-lab-native server VERSION ADDRESS HUB\n"
                         "       csp-lab-native probe VERSION ADDRESS TARGET...\n"
-                        "       csp-lab-native request VERSION ADDRESS TARGET PORT TIMEOUT_MS\n");
+                        "       csp-lab-native request VERSION ADDRESS TARGET PORT TIMEOUT_MS\n"
+                        "       csp-lab-native stats VERSION ADDRESS TARGET\n"
+                        "       csp-lab-native soak VERSION ADDRESS TARGET COUNT SIZE\n");
         return 2;
     }
+    /* Modes addressing one node, which must not be the probe or a broadcast. */
+    bool single = request || stats || soak_mode;
 
-    unsigned int version, address, target = 0, port = 0, timeout = 0;
+    unsigned int version, address, target = 0, port = 0, timeout = 0, soak_count = 0, soak_size = 0;
     uint16_t targets[MAX_TARGETS];
     size_t target_count = 0;
     uint8_t payload[256];
     size_t length = 0;
     if (parse_uint(argv[2], 2, &version) != 0 || version < 1 ||
-        parse_uint(argv[3], version == 1 ? (request ? 30 : 31) :
-                   (request ? 16382 : 16383), &address) != 0 || address == 0) {
+        parse_uint(argv[3], version == 1 ? (single ? 30 : 31) :
+                   (single ? 16382 : 16383), &address) != 0 || address == 0) {
         fprintf(stderr, "invalid CSP version or address\n");
         return 2;
     }
 
-    bool probe = request || ping;
+    bool probe = single || ping;
     const char *hub = argv[4];
     if (probe) {
-        const int last = request ? 4 : argc - 1;
+        const int last = single ? 4 : argc - 1;
         for (int i = 4; i <= last; i++) {
-            if (parse_uint(argv[i], version == 1 ? (request ? 30 : 31) :
-                          (request ? 16382 : 16383), &target) != 0 || target == 0) {
+            if (parse_uint(argv[i], version == 1 ? (single ? 30 : 31) :
+                          (single ? 16382 : 16383), &target) != 0 || target == 0) {
                 fprintf(stderr, "invalid target\n");
                 return 2;
             }
@@ -192,8 +343,16 @@ int main(int argc, char **argv) {
         }
         hub = "hub";
     }
-    if (request && (target == 2 || target == 3 || target == 4 ||
-        parse_uint(argv[5], 63, &port) != 0 || port < 10 ||
+    if (single && target == address) {
+        fprintf(stderr, "invalid target\n");
+        return 2;
+    }
+    if (soak_mode && (parse_uint(argv[5], SOAK_MAX_COUNT, &soak_count) != 0 || soak_count == 0 ||
+        parse_uint(argv[6], SOAK_MAX_SIZE, &soak_size) != 0 || soak_size < SOAK_MIN_SIZE)) {
+        fprintf(stderr, "invalid soak arguments\n");
+        return 2;
+    }
+    if (request && (parse_uint(argv[5], 63, &port) != 0 || port < 10 ||
         parse_uint(argv[6], 10000, &timeout) != 0 || timeout < 100 ||
         read_payload(payload, &length) != 0)) {
         fprintf(stderr, "invalid request arguments or bounded hexadecimal input\n");
@@ -226,6 +385,8 @@ int main(int argc, char **argv) {
         usleep(500000);
         if (request) return request_reply((uint16_t)address, (uint16_t)target,
                                           (uint8_t)port, timeout, payload, length);
+        if (stats) return stats_once((uint16_t)target);
+        if (soak_mode) return soak((uint16_t)target, soak_count, soak_size);
         for (size_t first = 0; first < target_count; first += PING_BATCH) {
             size_t count = target_count - first < PING_BATCH ? target_count - first : PING_BATCH;
             int rtt[PING_BATCH];
@@ -239,8 +400,10 @@ int main(int argc, char **argv) {
     }
 
     csp_socket_t socket = {0};
-    if (csp_bind(&socket, CSP_PING) != CSP_ERR_NONE || csp_listen(&socket, 8) != CSP_ERR_NONE) {
-        fprintf(stderr, "unable to listen for ping\n");
+    if (csp_bind(&socket, CSP_PING) != CSP_ERR_NONE || csp_bind(&socket, CSP_CMP) != CSP_ERR_NONE ||
+        csp_bind(&socket, CSP_BUF_FREE) != CSP_ERR_NONE ||
+        csp_bind(&socket, ECHO_PORT) != CSP_ERR_NONE || csp_listen(&socket, 8) != CSP_ERR_NONE) {
+        fprintf(stderr, "unable to listen for services\n");
         return 1;
     }
     fprintf(stderr, "CSP v%u node %u ready\n", version, address);
@@ -249,7 +412,7 @@ int main(int argc, char **argv) {
         if (conn == NULL) continue;
         csp_packet_t *packet;
         while ((packet = csp_read(conn, 100)) != NULL) {
-            csp_service_handler(packet);
+            serve_packet(conn, packet);
         }
         csp_close(conn);
     }
