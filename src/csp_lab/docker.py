@@ -382,6 +382,8 @@ class ProbeOwner:
                     f"label=com.docker.compose.project={self.project}",
                     "--filter",
                     "label=com.docker.compose.network=default",
+                    "--format",
+                    "{{.ID}} {{.Internal}}",
                 ],
                 timeout=min(10, timeout),
             ).splitlines()
@@ -391,6 +393,12 @@ class ProbeOwner:
             ) from exc
         if len(networks) != 1:
             raise RuntimeError("Expected one private Compose network for the lab.")
+        network_id, _, internal = networks[0].partition(" ")
+        if internal.strip() != "true":
+            # A lab started by csp-lab 0.6 or earlier, or by hand, could reach the internet.
+            raise RuntimeError(
+                "The lab network is not internal. Run 'csp-lab down' and start the lab again."
+            )
         name = f"{self.project}-probe-{secrets.token_hex(8)}"
         confirmed: str | None = None
         primary: BaseException | None = None
@@ -410,7 +418,7 @@ class ProbeOwner:
                     "--label",
                     "com.docker.compose.oneoff=True",
                     "--network",
-                    networks[0],
+                    network_id,
                     image,
                     *command,
                 ],

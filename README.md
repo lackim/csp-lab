@@ -140,6 +140,11 @@ that `Lab` rejects further operations; exit its context and use the reported
 cleanup command to recover. A killed worker's probe containers are also covered
 by project cleanup.
 
+The lab network is a Docker `internal` network: hub, nodes, custom nodes, and
+probes reach each other but nothing outside the host, so a node image under test
+cannot reach the internet. Probes refuse to start on a lab network that is not
+internal, such as one started by csp-lab 0.6 or earlier; run `down` and `up` again.
+
 ## Local development
 
 From a clone of this repository:
@@ -168,7 +173,7 @@ This is the layer 2 check in the `verify` skill of [csp-agent-skills](https://gi
 
 ## What is tested
 
-`uv run --locked pytest` checks protocol validation, unavailable Docker, cleanup after a failed start, and unresponsive nodes without requiring Docker. Run `uv run --locked ruff check src/csp_lab tests examples/custom-node/tests` and `uv run --locked mypy src/csp_lab` for lint and types. The Docker integration flow exercises real libcsp, ZMQ, CLI/MCP, custom images, raw requests, failure artifacts, and pytest for both protocols. It requires the intentionally broken image to fail the same application assertion after readiness ping succeeds:
+`uv run --locked pytest` checks protocol validation, unavailable Docker, cleanup after a failed start, and unresponsive nodes without requiring Docker. Run `uv run --locked ruff check src/csp_lab tests examples/custom-node/tests` and `uv run --locked mypy src/csp_lab` for lint and types. The Docker integration flow exercises real libcsp, ZMQ, CLI/MCP, custom images, raw requests, failure artifacts, and pytest for both protocols. It checks that a container on the lab network cannot reach the internet while one on the default bridge can. It requires the intentionally broken image to fail the same application assertion after readiness ping succeeds:
 
 ```sh
 bash test/integration.sh

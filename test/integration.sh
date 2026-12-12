@@ -30,6 +30,7 @@ trap cleanup EXIT
 
 for protocol in 1 2; do
   uv run --locked csp-lab up --protocol "$protocol" --build
+  bash test/network-isolation.sh "$CSP_LAB_PROJECT"
   uv run --locked csp-lab status --json
   uv run --locked csp-lab doctor --json
   uv run --locked csp-lab send 2 --payload 00ff --json | grep -q '"replied":true,"reply":"00ff"'

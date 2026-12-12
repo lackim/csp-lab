@@ -27,7 +27,7 @@ def fake_docker(root: Path, script: str) -> None:
     path = root / "bin" / "docker"
     control = '''
 case "$1 $2" in
-  'network ls') printf '%s\\n' network-id; exit 0;;
+  'network ls') printf '%s\\n' 'network-id true'; exit 0;;
   'container ls') exit 0;;
   'container create')
     for arg do target=$arg; done
