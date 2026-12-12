@@ -114,7 +114,7 @@ def csp_soak(
     name="csp_fault",
     description=(
         "Break part of the running demo lab and check what must still hold. node-kill kills "
-        "demo node NODE (2 or 3, default 3) during a 2000-packet soak of the other node, then "
+        "demo node NODE (2 or 3, default 3) during a 10000-packet soak of the other node, then "
         "starts it again: the other node must lose nothing and the killed node must answer "
         "ping within 30 s. hub-restart kills the ZMQ hub and starts it again: both nodes must "
         "answer within 30 s without restarting and get their buffers back. held is true when "

@@ -11,8 +11,9 @@ SCENARIOS = ("node-kill", "hub-restart")
 DEMO_NODES = (2, 3)
 RECOVERY_S = 30
 # Long enough that the soak is still running when the node is killed.
-KILL_SOAK_COUNT = 2000
-KILL_DELAY_S = 2.0
+# At about 1.5 ms per echo on a CI runner, 10000 packets take over 10 s.
+KILL_SOAK_COUNT = 10000
+KILL_DELAY_S = 1.5
 
 
 def _container(project: str, service: str) -> str:
