@@ -13,7 +13,7 @@ cat > "$smoke_dir/bin/docker" <<'SH'
 #!/bin/sh
 printf '%s|%s|%s\n' "$PWD" "$CSP_LAB_IMAGE" "$*" >> "$CSP_LAB_FAKE_LOG"
 case "$1 $2" in
-  'network ls') printf '%s\n' network-id; exit 0;;
+  'network ls') printf '%s\n' 'network-id true'; exit 0;;
   'image inspect') printf 'sha256:%064d\n' 1; exit 0;;
   'container ls') exit 0;;
   'container create')

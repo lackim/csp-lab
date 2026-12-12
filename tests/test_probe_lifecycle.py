@@ -24,13 +24,14 @@ class Daemon:
         self.rename_on_start = False
         self.pending: dict[str, object] | None = None
         self.output = '{"target":2,"reachable":true,"rttMs":1}'
+        self.network = "private-network true\n"
 
     def run(self, command: str, args: list[str], env: object = None, timeout: float = 120) -> str:
         assert command == "docker"
         assert timeout > 0
         self.calls.append((args, timeout))
         if args[:2] == ["network", "ls"]:
-            return "private-network\n"
+            return self.network
         if args[:2] == ["container", "create"]:
             labels = dict(
                 args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--label"
@@ -117,6 +118,33 @@ def test_probe_removed_before_result_or_original_error(
         )
     )
     owner.require_usable()
+
+
+@pytest.mark.parametrize("network", ["private-network false\n", "private-network\n"])
+def test_probe_refuses_a_network_with_a_route_out(
+    monkeypatch: pytest.MonkeyPatch, network: str
+) -> None:
+    daemon = Daemon()
+    daemon.network = network
+    monkeypatch.setattr(docker, "run", daemon.run)
+    with pytest.raises(RuntimeError, match="not internal"):
+        docker.ping_with_protocol(2, 2, project=PROJECT)
+    assert not any(args[:2] == ["container", "create"] for args, _ in daemon.calls)
+
+
+def test_probe_joins_the_network_by_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    daemon = Daemon()
+    monkeypatch.setattr(docker, "run", daemon.run)
+    assert docker.ping_with_protocol(2, 2, project=PROJECT).reachable
+    create = next(args for args, _ in daemon.calls if args[:2] == ["container", "create"])
+    assert create[create.index("--network") + 1] == "private-network"
+
+
+def test_compose_network_is_internal() -> None:
+    from importlib.resources import files
+
+    text = (files("csp_lab") / "data" / "compose.yaml").read_text()
+    assert "networks:\n  default:\n    internal: true\n" in text
 
 
 def test_acknowledged_probe_is_removed_by_immutable_id(monkeypatch: pytest.MonkeyPatch) -> None:
