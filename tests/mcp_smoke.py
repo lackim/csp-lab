@@ -26,6 +26,7 @@ async def main() -> None:
             }
             assert read_only == {
                 "csp_diagnose": True,
+                "csp_fault": False,
                 "csp_ping": True,
                 "csp_send": False,
                 "csp_soak": False,
@@ -57,7 +58,11 @@ async def main() -> None:
             assert stats["buffersFree"] > 0 and stats["interface"]["name"] == "ZMQHUB"
             soak = await call("csp_soak", {"address": 3, "count": 200, "size": 32})
             assert soak["healthy"] is True and soak["received"] == 200, soak
+            fault = await call("csp_fault", {"scenario": "hub-restart"})
+            assert fault["held"] is True, fault
             for name, arguments in (
+                ("csp_fault", {"scenario": "node-kill", "node": 4}),
+                ("csp_fault", {"scenario": "flood"}),
                 ("csp_send", {"address": 2, "port": 9}),
                 ("csp_send", {"address": 2, "payload_hex": "abc"}),
                 ("csp_stats", {"address": 4}),

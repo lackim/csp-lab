@@ -36,6 +36,8 @@ for protocol in 1 2; do
   uv run --locked csp-lab send 2 --payload 00ff --json | grep -q '"replied":true,"reply":"00ff"'
   uv run --locked csp-lab stats 3 --json
   uv run --locked csp-lab soak 2 --count 500 --size 128 --json
+  uv run --locked csp-lab fault node-kill --json | grep -q '"held":true'
+  uv run --locked csp-lab fault hub-restart --json | grep -q '"held":true'
   uv run --locked python tests/mcp_smoke.py
   uv run --locked csp-lab down
 done
@@ -48,7 +50,9 @@ for node in 2 3; do
   uv run --locked csp-lab send "$node" --payload 00ff --json | grep -q '"replied":true,"reply":"00ff"'
   uv run --locked csp-lab stats "$node" --json
   uv run --locked csp-lab soak "$node" --count 500 --size 128 --json
+  uv run --locked csp-lab fault node-kill --node "$node" --json | grep -q '"held":true'
 done
+uv run --locked csp-lab fault hub-restart --json | grep -q '"held":true'
 uv run --locked python tests/mcp_smoke.py
 uv run --locked csp-lab down
 
