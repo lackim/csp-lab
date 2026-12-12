@@ -10,8 +10,8 @@ from typing import TypeVar
 import typer
 from pydantic import BaseModel
 
-from csp_lab import docker
-from csp_lab.models import PingResult, SendResult, SoakResult, StatsResult
+from csp_lab import docker, faults
+from csp_lab.models import FaultResult, PingResult, SendResult, SoakResult, StatsResult
 
 ResultT = TypeVar("ResultT")
 
@@ -218,6 +218,23 @@ def soak(
     result = _action(operation, json_output)
     _emit(result, json_output)
     if not result.healthy:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def fault(
+    ctx: typer.Context,
+    scenario: str = typer.Argument(..., help="node-kill or hub-restart"),
+    node: int | None = typer.Option(
+        None, "--node", help="node-kill: demo node to kill (2 or 3, default 3)"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print JSON output"),
+) -> None:
+    """Break part of the lab and check that the rest holds and it recovers."""
+    json_output = _json(ctx, json_output)
+    result: FaultResult = _action(lambda: faults.run_scenario(scenario, node), json_output)
+    _emit(result, json_output)
+    if not result.held:
         raise typer.Exit(code=1)
 
 

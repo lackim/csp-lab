@@ -64,6 +64,7 @@ Since 0.5.0, three commands exercise a node beyond ping:
 - `send <address> [--port 10] [--payload HEX] [--timeout-ms 1500]` sends one packet to an application port (10–63) and prints the reply as hexadecimal. The demo nodes echo on port 10. It sends once, without retries, and exits nonzero when no reply arrives.
 - `stats <address>` reads the node's free packet buffers through the standard `CSP_BUF_FREE` service and its ZMQ interface counters (`tx`, `rx`, `txError`, `rxError`, `drop`, `frame`, bytes) through CMP `IF_STATS`.
 - `soak <address> [--count 1000] [--size 64]` echoes packets one at a time through port 10 and compares the statistics before and after. It reports `sent`, `received`, `mismatched`, `lost`, `buffersLost`, and the increase of each error counter, and exits nonzero unless every echo returned intact with no buffer lost and no error counter raised. Use it to check a libcsp change for buffer leaks and dropped packets.
+- `fault node-kill [--node 3]` kills a demo node with SIGKILL while a 10000-packet soak runs on the other one, then starts it again. `fault hub-restart` kills the ZMQ hub and starts it again. Each reports `held` and a list of invariants with what was observed: the other node lost no packet or buffer, the killed node or both nodes answer ping within 30 s (`recoveryMs`), no other container restarted, and after a hub restart each node has its buffers back. It exits nonzero when any invariant did not hold. Use it to check that a libcsp change survives a peer or hub going away.
 
 ### libcsp 1.x nodes
 
@@ -93,7 +94,7 @@ Start the lab first, then configure an MCP client to launch `csp-lab mcp` over s
 
 With `uv tool install`, set the command to `csp-lab` and the argument to `mcp`. GUI clients may not see the shell's `PATH`; use the full path to `uvx` or the installed `csp-lab` executable when needed. For a local clone after `uv sync`, use `/absolute/path/to/csp-lab/.venv/bin/csp-lab` as the command. Keep the lab running in a separate terminal while using the MCP tools.
 
-The stdio server provides `csp_topology`, `csp_ping`, `csp_diagnose`, and `csp_stats`, which are read-only, and `csp_send` and `csp_soak`, which send packets to application ports and are annotated as not read-only. No tool reboots or shuts down a node, reads or writes node memory, or changes routes. The demo nodes bind ping, `CSP_BUF_FREE`, the CMP port, and echo on port 10. Their CMP handler answers `IF_STATS` only and drops `PEEK`, `POKE`, `ROUTE_SET`, `CLOCK`, and `IDENT`; reboot and shutdown ports are not bound. `csp_send` reaches only ports 10–63.
+The stdio server provides `csp_topology`, `csp_ping`, `csp_diagnose`, and `csp_stats`, which are read-only, `csp_send` and `csp_soak`, which send packets to application ports and are annotated as not read-only, and `csp_fault`, which runs the `fault` scenarios and is annotated as destructive: it kills and restarts lab containers. No tool reboots or shuts down a node through CSP, reads or writes node memory, or changes routes. The demo nodes bind ping, `CSP_BUF_FREE`, the CMP port, and echo on port 10. Their CMP handler answers `IF_STATS` only and drops `PEEK`, `POKE`, `ROUTE_SET`, `CLOCK`, and `IDENT`; reboot and shutdown ports are not bound. `csp_send` reaches only ports 10–63.
 
 ## Python tests
 

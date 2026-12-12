@@ -137,3 +137,19 @@ class SoakResult(LabModel):
     healthy: bool
     before: StatsResult
     after: StatsResult | None
+
+
+class Invariant(LabModel):
+    """One condition a fault scenario checks, and what was observed."""
+
+    name: str
+    held: StrictBool
+    detail: str
+
+
+class FaultResult(LabModel):
+    scenario: Literal["node-kill", "hub-restart"]
+    nodes: list[int]
+    held: StrictBool
+    recovery_ms: int | None = Field(alias="recoveryMs")
+    invariants: list[Invariant]
